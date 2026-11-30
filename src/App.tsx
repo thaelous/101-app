@@ -59,6 +59,7 @@ export default function App() {
   const [search, setSearch] = useState('');
   const [prefixFilter, setPrefixFilter] = useState('');
   const [filter, setFilter] = useState<'todos' | 'disponibles' | 'apartados' | 'canjeados' | 'universales'>('todos');
+  const [burnQuantityInput, setBurnQuantityInput] = useState<string>('');
 
   // Custom UI Dialog / Toast (to avoid window.alert / window.confirm in iframe)
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -391,23 +392,39 @@ export default function App() {
     });
   };
 
-  // Quemar en combo por prefijo / filtro actual
+  // Quemar en combo por prefijo / filtro actual con cantidad exacta
   const quemarFiltradosEnCombo = () => {
-    const count = activeFilteredCodes.length;
-    if (count === 0) {
+    const maxAvailable = activeFilteredCodes.length;
+    if (maxAvailable === 0) {
       showToast('No hay códigos activos o disponibles en el filtro actual para quemar.');
       return;
     }
 
+    const trimmed = burnQuantityInput.trim();
+    let qtyToBurn = maxAvailable;
+
+    if (trimmed !== '') {
+      qtyToBurn = parseInt(trimmed, 10);
+      if (isNaN(qtyToBurn) || qtyToBurn < 1) {
+        showToast('Por favor introduce una cantidad válida mayor a 0.');
+        return;
+      }
+      if (qtyToBurn > maxAvailable) {
+        showToast(`La cantidad ingresada (${qtyToBurn}) supera el total disponible en el filtro (${maxAvailable}).`);
+        return;
+      }
+    }
+
+    const targetCodes = activeFilteredCodes.slice(0, qtyToBurn);
     const filtroTexto = prefixFilter.trim()
       ? `con prefijo "${prefixFilter.trim().toUpperCase()}"`
       : 'del filtro actual';
 
     setConfirmDialog({
-      message: `¿Estás seguro de QUEMAR EN COMBO los ${count} códigos activos ${filtroTexto}? Esta acción actualizará su estado a canjeado en Firestore y no podrán volver a usarse.`,
+      message: `¿Estás seguro de QUEMAR EXACTAMENTE ${targetCodes.length} códigos ${filtroTexto} (de ${maxAvailable} disponibles)? Esta acción actualizará su estado a canjeado en Firestore y no podrán volver a usarse.`,
       onConfirm: async () => {
         try {
-          const ids = activeFilteredCodes.map((c) => c.id);
+          const ids = targetCodes.map((c) => c.id);
           const ahora = new Date().toLocaleString();
 
           await batchUpdateInChunks(ids, {
@@ -418,7 +435,8 @@ export default function App() {
             fecha_canje: ahora,
           });
 
-          showToast(`¡Se quemaron ${count} códigos exitosamente en Firestore!`);
+          showToast(`¡Se quemaron ${ids.length} códigos exitosamente en Firestore!`);
+          setBurnQuantityInput('');
           await cargarCodigos();
         } catch (err) {
           console.error(err);
@@ -818,20 +836,37 @@ export default function App() {
                   </span>
                 </div>
 
-                {/* Botón de Acción Masiva: Quemar Códigos Filtrados por Prefijo / Filtro */}
-                <button
-                  type="button"
-                  onClick={quemarFiltradosEnCombo}
-                  disabled={activeFilteredCodes.length === 0}
-                  className="w-full sm:w-auto min-h-[44px] px-4 py-2.5 bg-gradient-to-r from-amber-600 to-rose-600 hover:from-amber-500 hover:to-rose-500 active:from-amber-700 active:to-rose-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-extrabold rounded-xl text-xs uppercase tracking-wide transition-all shadow-md flex items-center justify-center gap-2.5 cursor-pointer"
-                  title="Quema todos los códigos activos que coinciden con los filtros actuales"
-                >
-                  <span className="text-sm">🔥</span>
-                  <span>Quemar códigos filtrados</span>
-                  <span className="bg-black/35 px-2.5 py-0.5 rounded-full text-xs font-mono font-bold">
-                    {activeFilteredCodes.length}
-                  </span>
-                </button>
+                {/* Botón de Acción Masiva con Input de Cantidad */}
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full sm:w-auto">
+                  <div className="flex items-center gap-2 bg-[#070f1b] px-3 py-2 rounded-xl border border-slate-700/80">
+                    <span className="text-xs text-slate-300 font-semibold whitespace-nowrap">Cantidad a quemar:</span>
+                    <input
+                      type="number"
+                      min="1"
+                      max={activeFilteredCodes.length}
+                      value={burnQuantityInput}
+                      onChange={(e) => setBurnQuantityInput(e.target.value)}
+                      placeholder={`Todos (${activeFilteredCodes.length})`}
+                      className="w-24 px-2 py-1 bg-[#0b1626] border border-slate-700 focus:border-purple-400 rounded-lg text-xs font-mono font-bold text-white text-center focus:outline-none"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={quemarFiltradosEnCombo}
+                    disabled={activeFilteredCodes.length === 0}
+                    className="w-full sm:w-auto min-h-[44px] px-4 py-2.5 bg-gradient-to-r from-amber-600 to-rose-600 hover:from-amber-500 hover:to-rose-500 active:from-amber-700 active:to-rose-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-extrabold rounded-xl text-xs uppercase tracking-wide transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer"
+                    title="Quema la cantidad exacta especificada de códigos activos que coinciden con los filtros actuales"
+                  >
+                    <span className="text-sm">🔥</span>
+                    <span>Quemar filtrados</span>
+                    <span className="bg-black/35 px-2.5 py-0.5 rounded-full text-xs font-mono font-bold">
+                      {burnQuantityInput.trim() === ''
+                        ? activeFilteredCodes.length
+                        : Math.min(Math.max(1, parseInt(burnQuantityInput, 10) || 0), activeFilteredCodes.length)}{' '}
+                      / {activeFilteredCodes.length}
+                    </span>
+                  </button>
+                </div>
               </div>
 
               {/* Filtros: Búsqueda, Filtro por Prefijo, Estado y Recarga */}
